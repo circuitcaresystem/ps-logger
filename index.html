@@ -295,7 +295,7 @@ class MiniMqtt {
 
 // ---------------- page ----------------
 const $ = s => document.querySelector(s);
-let cli = null, LIVE = null, LOGS = null, liveAt = 0, devOnline = null, chartSel = "v", retryT = null, cfg = null;
+let cli = null, LIVE = null, LOGS = null, liveAt = 0, liveGap = 0, devOnline = null, chartSel = "v", retryT = null, cfg = null;
 const f = (v, d) => (v === undefined || v === null || isNaN(v)) ? "--" : Number(v).toFixed(d);
 function setV(id, v, d, u) { $(id).innerHTML = f(v, d) + `<small>${u}</small>`; }
 function pill(id, txt, cls) { const p = $(id); p.textContent = txt; p.className = "pill " + (cls || ""); }
@@ -355,7 +355,11 @@ function start() {
     const sub = topic.slice(cfg.base.length + 1);
     try {
       if (sub === "status") { devOnline = msg === "online"; render(); }
-      else if (sub === "live") { LIVE = JSON.parse(msg); liveAt = Date.now(); render(); }
+      else if (sub === "live") {
+        const now = Date.now();
+        if (liveAt && now - liveAt > 1500) liveGap = now - liveAt;   // learn the logger's update interval
+        LIVE = JSON.parse(msg); liveAt = now; render();
+      }
       else if (sub === "logs") { LOGS = JSON.parse(msg); renderLogs(); }
     } catch (e) { console.warn("bad message", topic, e); }
   };
@@ -376,7 +380,9 @@ function render() {
 function tick() {
   if (!liveAt) return;
   const age = Math.round((Date.now() - liveAt) / 1000);
-  const stale = !devOnline || age > 90;
+  // overdue = more than 2.5 update intervals without news (min 90 s); offline always counts as stale
+  const limit = liveGap ? Math.max(90, liveGap * 2.5 / 1000) : Infinity;
+  const stale = !devOnline || age > limit;
   pill("#pAge", age < 5 ? "updated now" : `updated ${age < 120 ? age + " s" : Math.round(age / 60) + " min"} ago`, stale ? "warn" : "ok");
   $("#cards").classList.toggle("stale", stale);
 }
