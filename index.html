@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PS Data Logger - Remote</title>
+<style>
+:root{--bg:#f3f5f8;--card:#fff;--ink:#1d2433;--mute:#6b7487;--line:#e2e6ee;--acc:#1f6feb;--ok:#1a7f37;--warn:#b35900;--bad:#c62828}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:#14213d;color:#fff;padding:12px 16px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+header h1{font-size:18px;margin:0}header h1 small{font-weight:400;opacity:.7;font-size:13px;margin-left:6px}
+.pills{display:flex;gap:6px;flex-wrap:wrap}.pill{font-size:12px;padding:3px 9px;border-radius:99px;background:#2b3a5c}
+.pill.ok{background:#1a7f37}.pill.warn{background:#b35900}.pill.bad{background:#c62828}
+main{max-width:1100px;margin:0 auto;padding:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:12px}.grid .card{margin:0}
+.k{font-size:12px;color:var(--mute)}.v{font-size:26px;font-weight:650;font-variant-numeric:tabular-nums}.v small{font-size:13px;color:var(--mute);font-weight:500;margin-left:3px}
+h2{font-size:15px;margin:0 0 10px}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.btn{border:1px solid var(--line);background:#fff;border-radius:8px;padding:8px 13px;font:inherit;cursor:pointer;color:inherit}
+.btn.p{background:var(--acc);border-color:var(--acc);color:#fff}
+.seg button{border:1px solid var(--line);background:#fff;padding:5px 11px;font:inherit;cursor:pointer}.seg button.on{background:#e8f0fe;border-color:#9dbcf5;color:var(--acc)}
+.seg button:first-child{border-radius:7px 0 0 7px}.seg button:last-child{border-radius:0 7px 7px 0}
+canvas{width:100%;height:260px;display:block}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}th{font-size:12px;color:var(--mute);font-weight:600;background:#fafbfc;position:sticky;top:0}
+.tbl{max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:8px;background:#fff}
+label{display:block;font-size:12px;color:var(--mute);margin:8px 0 3px}
+input{width:100%;padding:9px;border:1px solid var(--line);border-radius:7px;font:inherit}
+input[type=checkbox]{width:auto;margin-right:6px}.chk{display:flex;align-items:center;color:var(--ink);font-size:14px}
+.f2{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0 14px}
+.hide{display:none}.mute{color:var(--mute)}.err{color:var(--bad)}
+.stale{opacity:.45}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="devName">PS Data Logger<small>remote view</small></h1>
+  <div class="pills"><span class="pill" id="pBroker">Cloud: not connected</span><span class="pill" id="pDev">Logger: ?</span><span class="pill" id="pAge">-</span></div>
+</header>
+<main>
+  <div id="connCard" class="card">
+    <h2>Connect to cloud broker</h2>
+    <p class="mute" style="margin-top:0">Use the <b>viewer</b> login of your broker. WebSocket TLS port: EMQX Cloud = <b>8084</b>, HiveMQ Cloud = 8884. This page only reads data - it cannot change the logger.</p>
+    <div class="f2">
+      <div><label>Broker host</label><input id="cHost" placeholder="xxxxxx.ala.asia-southeast1.emqxsl.com"></div>
+      <div><label>WebSocket port (TLS)</label><input id="cPort" type="number" value="8084"></div>
+      <div><label>Username</label><input id="cUser" autocomplete="off"></div>
+      <div><label>Password</label><input id="cPass" type="password" autocomplete="off"></div>
+      <div><label>Topic prefix (from logger Settings)</label><input id="cBase" placeholder="pslogger/a1b2c3"></div>
+    </div>
+    <label class="chk" style="margin-top:10px"><input type="checkbox" id="cSave" checked>Remember on this device</label>
+    <div class="row" style="margin-top:10px"><button class="btn p" onclick="connect()">Connect</button><span id="cErr" class="err"></span></div>
+  </div>
+
+  <section id="view" class="hide">
+    <div class="grid" id="cards">
+      <div class="card"><div class="k">Battery voltage</div><div class="v" id="lVb">--</div></div>
+      <div class="card"><div class="k">Charging current</div><div class="v" id="lIb">--</div></div>
+      <div class="card"><div class="k">Load voltage</div><div class="v" id="lVl">--</div></div>
+      <div class="card"><div class="k">Load current</div><div class="v" id="lIl">--</div></div>
+      <div class="card"><div class="k">Load power</div><div class="v" id="lPl">--</div></div>
+      <div class="card"><div class="k">Mains AC</div><div class="v" id="lAc">--</div></div>
+    </div>
+    <div class="card">
+      <div class="row" style="justify-content:space-between;margin-bottom:8px">
+        <h2 style="margin:0">History <span class="mute" id="histInfo"></span></h2>
+        <div class="seg" id="chartSel"><button class="on" data-s="v">Voltage</button><button data-s="i">Current</button><button data-s="ac">Mains</button></div>
+      </div>
+      <canvas id="chart"></canvas>
+    </div>
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <h2 style="margin:0">Logged records <span class="mute" id="logInfo"></span></h2>
+        <div class="row">
+          <button class="btn" onclick="dlCsv()">Download CSV</button>
+          <button class="btn p" onclick="dlXlsx()">Download Excel</button>
+          <button class="btn p" onclick="dlPdf()">Download PDF</button>
+        </div>
+      </div>
+    </div>
+    <div class="tbl"><table><thead><tr><th>Timestamp</th><th>Battery V</th><th>Charge A</th><th>Load V</th><th>Load A</th><th>Load W</th><th>Mains V</th></tr></thead><tbody id="logBody"></tbody></table></div>
+    <p class="row mute" style="font-size:12px;justify-content:space-between"><span id="devInfo"></span><button class="btn" onclick="logout()">Disconnect / change broker</button></p>
+  </section>
+</main>
+
+<script>
+// ---------------------------------------------------------------
+// Offline exporters: XLSX (zip "store") and PDF, no libraries.
+// Runs in the browser; also loadable in node for testing.
+// ---------------------------------------------------------------
+const HEAD = ["Timestamp", "Battery Voltage (V)", "Charging Current (A)", "Load Voltage (V)",
+  "Load Current (A)", "Load Power (W)", "Mains AC (V)"];
+
+// rows from /api/logs: [ts, "time text", flags, vbat, ibat, iload, vac]
+function exportRows(logRows) {
+  return logRows.map(r => [r[1], +r[3].toFixed(2), +r[4].toFixed(2), +r[3].toFixed(2),
+    +r[5].toFixed(2), +(r[3] * r[5]).toFixed(1), +r[6].toFixed(1)]);
+}
+
+function summary(rows) {
+  const out = [];
+  for (let c = 1; c < HEAD.length; c++) {
+    let mn = Infinity, mx = -Infinity, s = 0;
+    rows.forEach(r => { mn = Math.min(mn, r[c]); mx = Math.max(mx, r[c]); s += r[c]; });
+    out.push([HEAD[c], rows.length ? mn : 0, rows.length ? s / rows.length : 0, rows.length ? mx : 0]);
+  }
+  return out;
+}
+
+// ---------------- ZIP (stored, no compression) ----------------
+const CRC_T = (() => { const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xEDB88320 : c >>> 1; t[n] = c >>> 0; }
+  return t; })();
+function crc32(b) { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC_T[(c ^ b[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+
+function zipStore(files) {
+  const enc = new TextEncoder(), parts = [], cent = [];
+  let off = 0;
+  for (const f of files) {
+    const nm = enc.encode(f.name), d = typeof f.data === "string" ? enc.encode(f.data) : f.data, crc = crc32(d);
+    const l = new DataView(new ArrayBuffer(30));
+    l.setUint32(0, 0x04034b50, true); l.setUint16(4, 20, true); l.setUint16(12, 0x21, true);
+    l.setUint32(14, crc, true); l.setUint32(18, d.length, true); l.setUint32(22, d.length, true);
+    l.setUint16(26, nm.length, true);
+    parts.push(new Uint8Array(l.buffer), nm, d);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(14, 0x21, true);
+    c.setUint32(16, crc, true); c.setUint32(20, d.length, true); c.setUint32(24, d.length, true);
+    c.setUint16(28, nm.length, true); c.setUint32(42, off, true);
+    cent.push(new Uint8Array(c.buffer), nm);
+    off += 30 + nm.length + d.length;
+  }
+  const csz = cent.reduce((a, b) => a + b.length, 0);
+  const e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true);
+  e.setUint32(12, csz, true); e.setUint32(16, off, true);
+  return [...parts, ...cent, new Uint8Array(e.buffer)];
+}
+
+// ---------------- XLSX ----------------
+function xesc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+function colName(i) { let s = ""; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = (i - m - 1) / 26; } return s; }
+
+function sheetXml(title, info, rows) {
+  let r = 1, x = "";
+  const cell = (c, v, s) => {
+    const ref = colName(c) + r;
+    if (typeof v === "number" && isFinite(v)) return `<c r="${ref}" s="${s || 2}"><v>${v}</v></c>`;
+    return `<c r="${ref}" t="inlineStr"${s ? ` s="${s}"` : ""}><is><t>${xesc(v)}</t></is></c>`;
+  };
+  x += `<row r="${r}">${cell(0, title, 3)}</row>`; r++;
+  x += `<row r="${r}">${cell(0, info, 0)}</row>`; r += 2;
+  const headRow = r;
+  x += `<row r="${r}">${HEAD.map((h, i) => cell(i, h, 1)).join("")}</row>`; r++;
+  rows.forEach(row => { x += `<row r="${r}">${row.map((v, i) => cell(i, v, i ? 2 : 0)).join("")}</row>`; r++; });
+  const widths = [20, 18, 19, 16, 16, 15, 14];
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="${headRow}" topLeftCell="A${headRow + 1}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols><sheetData>${x}</sheetData><autoFilter ref="A${headRow}:${colName(HEAD.length - 1)}${Math.max(headRow, r - 1)}"/></worksheet>`;
+}
+
+function buildXlsx(title, info, rows) {
+  const files = [
+    { name: "[Content_Types].xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>` },
+    { name: "_rels/.rels", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>` },
+    { name: "xl/workbook.xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Log" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">Log!$A$4:$G$4</definedName></definedNames></workbook>` },
+    { name: "xl/_rels/workbook.xml.rels", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>` },
+    { name: "xl/styles.xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="0.00"/></numFmts><fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="14"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDDEBF7"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>` },
+    { name: "xl/worksheets/sheet1.xml", data: sheetXml(title, info, rows) },
+  ];
+  return zipStore(files);
+}
+
+// ---------------- PDF ----------------
+const HV_W = { " ": 278, ".": 278, "-": 333, ":": 278, "/": 278, "(": 333, ")": 333, "+": 584 };
+function txtW(s, size, bold) { let w = 0; for (const ch of String(s)) w += /[0-9]/.test(ch) ? 556 : (HV_W[ch] || (bold ? 640 : 600)); return w * size / 1000; }
+function pesc(s) { return String(s).replace(/[^\x20-\x7E]/g, "?").replace(/([\\()])/g, "\\$1"); }
+
+function buildPdf(title, info, rows) {
+  const W = 595, H = 842, M = 36, RH = 15;
+  const colX = [M, 160, 235, 315, 385, 455, 515], colR = [0, 225, 305, 375, 445, 505, W - M];
+  const head = ["Timestamp", "Battery V", "Charge A", "Load V", "Load A", "Load W", "Mains V"];
+  const pages = [];
+  let c = "", y = 0;
+  const T = (x, yy, s, size, bold) => { c += `BT /${bold ? "F2" : "F1"} ${size} Tf ${x.toFixed(1)} ${yy.toFixed(1)} Td (${pesc(s)}) Tj ET\n`; };
+  const TR = (xr, yy, s, size, bold) => T(xr - txtW(s, size, bold), yy, s, size, bold);
+  const tableHead = () => {
+    c += `0.87 0.92 0.97 rg ${M} ${y - 4} ${W - 2 * M} ${RH} re f 0 g\n`;
+    head.forEach((h, i) => i ? TR(colR[i], y, h, 9, true) : T(colX[0] + 2, y, h, 9, true));
+    y -= RH;
+  };
+  const newPage = () => { if (c) pages.push(c); c = ""; y = H - M - 10; };
+
+  newPage();
+  T(M, y, title, 16, true); y -= 18;
+  T(M, y, info, 9, false); y -= 24;
+  // summary block
+  T(M, y, "Summary", 11, true); y -= 16;
+  c += `0.87 0.92 0.97 rg ${M} ${y - 4} 330 ${RH} re f 0 g\n`;
+  T(M + 2, y, "Value", 9, true); TR(255, y, "Min", 9, true); TR(310, y, "Average", 9, true); TR(362, y, "Max", 9, true); y -= RH;
+  summary(rows).forEach(s => {
+    T(M + 2, y, s[0], 9, false); TR(255, y, s[1].toFixed(2), 9); TR(310, y, s[2].toFixed(2), 9); TR(362, y, s[3].toFixed(2), 9);
+    y -= RH;
+  });
+  y -= 14;
+  T(M, y, `Log records (${rows.length})`, 11, true); y -= 16;
+  tableHead();
+  rows.forEach((r, k) => {
+    if (y < M + 20) { newPage(); tableHead(); }
+    if (k % 2) c += `0.96 g ${M} ${y - 4} ${W - 2 * M} ${RH} re f 0 g\n`;
+    T(colX[0] + 2, y, r[0], 8.5, false);
+    for (let i = 1; i < 7; i++) TR(colR[i], y, Number(r[i]).toFixed(i === 6 || i === 5 ? 1 : 2), 8.5);
+    y -= RH;
+  });
+  pages.push(c);
+
+  const objs = ["<< /Type /Catalog /Pages 2 0 R >>", "",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"];
+  const kids = [];
+  pages.forEach((pc, i) => {
+    pc += `BT /F1 8 Tf ${W / 2 - 20} 20 Td (Page ${i + 1} / ${pages.length}) Tj ET\n`;
+    objs.push(`<< /Length ${pc.length} >>\nstream\n${pc}endstream`);
+    const cn = objs.length;
+    objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${cn} 0 R >>`);
+    kids.push(objs.length);
+  });
+  objs[1] = `<< /Type /Pages /Kids [${kids.map(k => k + " 0 R").join(" ")}] /Count ${kids.length} >>`;
+  let out = "%PDF-1.4\n";
+  const offs = [];
+  objs.forEach((o, i) => { offs.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offs.map(o => String(o).padStart(10, "0") + " 00000 n \n").join("") +
+    `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return out;
+}
+
+if (typeof module !== "undefined") module.exports = { exportRows, buildXlsx, buildPdf, summary, HEAD };
+
+
+// ---------------- minimal MQTT 3.1.1 client over WebSocket (subscribe only) ----------------
+class MiniMqtt {
+  constructor(url, o) { this.url = url; this.o = o; this.buf = new Uint8Array(0); this.pid = 1; this.onmessage = () => {}; this.onstate = () => {}; }
+  static str(s) { const b = new TextEncoder().encode(s); return [b.length >> 8, b.length & 255, ...b]; }
+  static len(n) { const o = []; do { let d = n % 128; n = Math.floor(n / 128); if (n) d |= 128; o.push(d); } while (n); return o; }
+  pkt(type, body) { this.ws.send(new Uint8Array([type, ...MiniMqtt.len(body.length), ...body])); }
+  connect() {
+    this.ws = new WebSocket(this.url, ["mqtt"]);
+    this.ws.binaryType = "arraybuffer";
+    this.ws.onopen = () => {
+      const o = this.o, flags = 0x02 | (o.username ? 0x80 : 0) | (o.password ? 0x40 : 0);
+      let body = [...MiniMqtt.str("MQTT"), 4, flags, 0, o.keepalive];
+      body.push(...MiniMqtt.str(o.clientId));
+      if (o.username) body.push(...MiniMqtt.str(o.username));
+      if (o.password) body.push(...MiniMqtt.str(o.password));
+      this.pkt(0x10, body);
+    };
+    this.ws.onmessage = ev => { const n = new Uint8Array(ev.data), m = new Uint8Array(this.buf.length + n.length); m.set(this.buf); m.set(n, this.buf.length); this.buf = m; this.parse(); };
+    this.ws.onclose = () => { clearInterval(this.ping); this.onstate("closed"); };
+    this.ws.onerror = () => this.onstate("error");
+  }
+  parse() {
+    for (;;) {
+      const b = this.buf; if (b.length < 2) return;
+      let mult = 1, len = 0, i = 1, d;
+      do { if (i >= b.length) return; d = b[i++]; len += (d & 127) * mult; mult *= 128; } while (d & 128);
+      if (b.length < i + len) return;
+      this.handle(b[0], b.subarray(i, i + len));
+      this.buf = b.slice(i + len);
+    }
+  }
+  handle(h, p) {
+    const t = h >> 4;
+    if (t === 2) {                           // CONNACK
+      if (p[1] === 0) { this.onstate("connected"); this.ping = setInterval(() => this.ws.readyState === 1 && this.ws.send(new Uint8Array([0xC0, 0])), this.o.keepalive * 750); }
+      else { this.onstate("refused", p[1]); this.ws.close(); }
+    } else if (t === 3) {                    // PUBLISH
+      const qos = (h >> 1) & 3, tl = (p[0] << 8) | p[1];
+      const topic = new TextDecoder().decode(p.subarray(2, 2 + tl));
+      let o = 2 + tl;
+      if (qos) { this.pkt(0x40, [p[o], p[o + 1]]); o += 2; }   // PUBACK
+      this.onmessage(topic, new TextDecoder().decode(p.subarray(o)), !!(h & 1));
+    }
+  }
+  subscribe(topic) { const id = this.pid++; this.pkt(0x82, [id >> 8, id & 255, ...MiniMqtt.str(topic), 0]); }
+  close() { clearInterval(this.ping); try { this.ws.send(new Uint8Array([0xE0, 0])); this.ws.close(); } catch (e) {} }
+}
+
+// ---------------- page ----------------
+const $ = s => document.querySelector(s);
+let cli = null, LIVE = null, LOGS = null, liveAt = 0, devOnline = null, chartSel = "v", retryT = null, cfg = null;
+const f = (v, d) => (v === undefined || v === null || isNaN(v)) ? "--" : Number(v).toFixed(d);
+function setV(id, v, d, u) { $(id).innerHTML = f(v, d) + `<small>${u}</small>`; }
+function pill(id, txt, cls) { const p = $(id); p.textContent = txt; p.className = "pill " + (cls || ""); }
+const ivTxt = s => s >= 3600 ? s / 3600 + " h" : s / 60 + " min";
+
+try { const s = JSON.parse(localStorage.getItem("pslogRemote") || "null"); if (s) { cHost.value = s.host; cPort.value = s.port; cUser.value = s.user; cPass.value = s.pass; cBase.value = s.base; setTimeout(connect, 50); } } catch (e) {}
+
+function connect() {
+  cfg = { host: cHost.value.trim(), port: +cPort.value || 8084, user: cUser.value.trim(), pass: cPass.value, base: cBase.value.trim().replace(/\/+$/, "") };
+  if (!cfg.host || !cfg.base) { cErr.textContent = "Enter broker host and topic prefix"; return; }
+  try { if (cSave.checked) localStorage.setItem("pslogRemote", JSON.stringify(cfg)); else localStorage.removeItem("pslogRemote"); } catch (e) {}
+  cErr.textContent = "";
+  start();
+}
+function start() {
+  clearTimeout(retryT);
+  if (cli) cli.close();
+  pill("#pBroker", "Cloud: connecting...", "warn");
+  const me = cli = new MiniMqtt(`wss://${cfg.host}:${cfg.port}/mqtt`, { clientId: "pslog-view-" + Math.random().toString(16).slice(2, 10), username: cfg.user, password: cfg.pass, keepalive: 30 });
+  me.onstate = (s, code) => {
+    if (cli !== me) return;                                      // an old, replaced connection
+    if (s === "connected") {
+      pill("#pBroker", "Cloud: connected", "ok");
+      $("#connCard").classList.add("hide"); $("#view").classList.remove("hide");
+      cli.subscribe(cfg.base + "/#");
+    } else if (s === "refused") {
+      pill("#pBroker", "Cloud: refused", "bad");
+      $("#connCard").classList.remove("hide");
+      cErr.textContent = code === 4 || code === 5 ? "Wrong username / password (or not allowed)" : "Broker refused, code " + code;
+      cli = null;
+    } else {                                                     // closed / error -> retry
+      pill("#pBroker", "Cloud: reconnecting...", "warn");
+      clearTimeout(retryT); retryT = setTimeout(start, 5000);
+    }
+  };
+  cli.onmessage = (topic, msg) => {
+    const sub = topic.slice(cfg.base.length + 1);
+    try {
+      if (sub === "status") { devOnline = msg === "online"; render(); }
+      else if (sub === "live") { LIVE = JSON.parse(msg); liveAt = Date.now(); render(); }
+      else if (sub === "logs") { LOGS = JSON.parse(msg); renderLogs(); }
+    } catch (e) { console.warn("bad message", topic, e); }
+  };
+  cli.connect();
+}
+function logout() { try { localStorage.removeItem("pslogRemote"); } catch (e) {} const c = cli; cli = null; if (c) c.close(); clearTimeout(retryT); $("#view").classList.add("hide"); $("#connCard").classList.remove("hide"); pill("#pBroker", "Cloud: not connected"); }
+
+function render() {
+  pill("#pDev", devOnline === null ? "Logger: ?" : devOnline ? "Logger: online" : "Logger: OFFLINE", devOnline ? "ok" : devOnline === false ? "bad" : "");
+  const d = LIVE; if (!d) return;
+  $("#devName").innerHTML = d.name.replace(/</g, "&lt;") + "<small>remote view</small>"; document.title = d.name + " - Remote";
+  setV("#lVb", d.vbat, 2, "V"); setV("#lIb", d.ibat, 2, "A"); setV("#lVl", d.vbat, 2, "V");
+  setV("#lIl", d.iload, 2, "A"); setV("#lPl", d.vbat * d.iload, 1, "W");
+  $("#lAc").innerHTML = d.vac > 0 ? f(d.vac, 1) + "<small>V</small>" : `<span style="color:var(--bad)">OFF</span>`;
+  $("#devInfo").textContent = `Logger time ${d.timeValid ? d.time : "not set"} · fw ${d.fw} · Wi-Fi ${d.net.rssi} dBm · local IP ${d.net.ip} · ${d.log.storage} ${d.log.ok ? "OK" : "ERROR"}`;
+  tick();
+}
+function tick() {
+  if (!liveAt) return;
+  const age = Math.round((Date.now() - liveAt) / 1000);
+  const stale = !devOnline || age > 90;
+  pill("#pAge", age < 5 ? "updated now" : `updated ${age < 120 ? age + " s" : Math.round(age / 60) + " min"} ago`, stale ? "warn" : "ok");
+  $("#cards").classList.toggle("stale", stale);
+}
+setInterval(tick, 1000);
+
+function renderLogs() {
+  const iv = ivTxt(LOGS.interval);
+  $("#logInfo").textContent = `(${LOGS.rows.length}/${LOGS.cap}, every ${iv})`;
+  $("#histInfo").textContent = `(${LOGS.rows.length} records, every ${iv})`;
+  $("#logBody").innerHTML = LOGS.rows.slice().reverse().map(r =>
+    `<tr><td>${r[1]}</td><td>${f(r[3], 2)}</td><td>${f(r[4], 2)}</td><td>${f(r[3], 2)}</td><td>${f(r[5], 2)}</td><td>${f(r[3] * r[5], 1)}</td><td>${f(r[6], 1)}</td></tr>`).join("")
+    || `<tr><td colspan="7" class="mute">No records yet.</td></tr>`;
+  drawChart();
+}
+
+document.querySelectorAll("#chartSel button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#chartSel button").forEach(x => x.classList.toggle("on", x === b)); chartSel = b.dataset.s; drawChart();
+});
+function drawChart() {
+  const cv = $("#chart"), dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (!W) return;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, W, H);
+  g.font = "11px system-ui"; g.fillStyle = "#6b7487";
+  const rows = LOGS ? LOGS.rows : [];
+  const S = { v: [[3, "Battery/Load V", "#1f6feb"]], i: [[4, "Charging A", "#1a7f37"], [5, "Load A", "#d1242f"]], ac: [[6, "Mains V", "#8250df"]] }[chartSel];
+  if (rows.length < 2) { g.fillText("Waiting for at least 2 log records...", 20, H / 2); return; }
+  let mn = Infinity, mx = -Infinity;
+  S.forEach(s => rows.forEach(r => { mn = Math.min(mn, r[s[0]]); mx = Math.max(mx, r[s[0]]); }));
+  if (mx - mn < 0.1) { mx += 0.5; mn -= 0.5; }
+  const pad = (mx - mn) * 0.08; mn -= pad; mx += pad;
+  const L = 44, R = 10, T = 22, B = 24, pw = W - L - R, ph = H - T - B;
+  const X = i => L + pw * i / (rows.length - 1), Y = v => T + ph * (1 - (v - mn) / (mx - mn));
+  g.strokeStyle = "#e2e6ee"; g.lineWidth = 1;
+  for (let k = 0; k <= 4; k++) { const v = mn + (mx - mn) * k / 4, y = Y(v); g.beginPath(); g.moveTo(L, y); g.lineTo(W - R, y); g.stroke(); g.fillText(v.toFixed(mx - mn > 20 ? 0 : 1), 4, y + 4); }
+  [0, Math.floor((rows.length - 1) / 2), rows.length - 1].forEach(i => { const t = rows[i][1], tw = g.measureText(t).width; g.fillText(t, Math.min(Math.max(X(i) - tw / 2, L), W - R - tw), H - 6); });
+  let lx = L;
+  S.forEach(s => {
+    g.strokeStyle = s[2]; g.lineWidth = 2; g.beginPath();
+    rows.forEach((r, i) => i ? g.lineTo(X(i), Y(r[s[0]])) : g.moveTo(X(i), Y(r[s[0]]))); g.stroke();
+    g.fillStyle = s[2]; g.fillRect(lx, 6, 10, 10); g.fillStyle = "#1d2433"; g.fillText(s[1], lx + 14, 15); lx += g.measureText(s[1]).width + 34;
+  });
+}
+window.addEventListener("resize", drawChart);
+
+function fileStamp() { const d = new Date(); return d.getFullYear() + String(d.getMonth() + 1).padStart(2, "0") + String(d.getDate()).padStart(2, "0") + "_" + String(d.getHours()).padStart(2, "0") + String(d.getMinutes()).padStart(2, "0"); }
+function saveBlob(parts, type, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(parts, { type })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
+function exp() {
+  if (!LOGS) { alert("No log data received yet"); return null; }
+  const name = LIVE ? LIVE.name : "PS Data Logger";
+  return { rows: exportRows(LOGS.rows), title: name + " - Log report", info: `Interval: ${ivTxt(LOGS.interval)} averages | Records: ${LOGS.rows.length} | Exported (remote): ${new Date().toLocaleString()} | Logger time zone: ${LOGS.tz}` };
+}
+function dlCsv() {
+  const e = exp(); if (!e) return;
+  const csv = "﻿" + HEAD.join(",") + "\r\n" + e.rows.map(r => r.join(",")).join("\r\n") + "\r\n";
+  saveBlob([csv], "text/csv", `pslog_${fileStamp()}.csv`);
+}
+function dlXlsx() { const e = exp(); if (e) saveBlob(buildXlsx(e.title, e.info, e.rows), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", `pslog_${fileStamp()}.xlsx`); }
+function dlPdf() {
+  const e = exp(); if (!e) return; const s = buildPdf(e.title, e.info, e.rows);
+  const u8 = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u8[i] = s.charCodeAt(i) & 255;
+  saveBlob([u8], "application/pdf", `pslog_${fileStamp()}.pdf`);
+}
+</script>
+</body>
+</html>
