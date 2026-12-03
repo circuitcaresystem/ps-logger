@@ -79,7 +79,10 @@ input[type=checkbox]{width:auto;margin-right:6px}.chk{display:flex;align-items:c
       </div>
     </div>
     <div class="tbl"><table><thead><tr><th>Timestamp</th><th>Battery V</th><th>Charge A</th><th>Load V</th><th>Load A</th><th>Load W</th><th>Mains V</th></tr></thead><tbody id="logBody"></tbody></table></div>
-    <p class="row mute" style="font-size:12px;justify-content:space-between"><span id="devInfo"></span><button class="btn" onclick="logout()">Disconnect / change broker</button></p>
+    <p class="row mute" style="font-size:12px;justify-content:space-between"><span id="devInfo"></span>
+      <span class="row"><button class="btn" onclick="shareLink()">Copy share link</button><button class="btn" onclick="logout()">Disconnect / change broker</button></span></p>
+    <div id="shareBox" class="card hide"><b>Share link</b> - anyone who opens it sees this dashboard directly (read-only):
+      <input id="shareUrl" readonly onclick="this.select()" style="margin-top:6px"></div>
   </section>
 </main>
 
@@ -298,12 +301,32 @@ function setV(id, v, d, u) { $(id).innerHTML = f(v, d) + `<small>${u}</small>`; 
 function pill(id, txt, cls) { const p = $(id); p.textContent = txt; p.className = "pill " + (cls || ""); }
 const ivTxt = s => s >= 3600 ? s / 3600 + " h" : s / 60 + " min";
 
-try { const s = JSON.parse(localStorage.getItem("pslogRemote") || "null"); if (s) { cHost.value = s.host; cPort.value = s.port; cUser.value = s.user; cPass.value = s.pass; cBase.value = s.base; setTimeout(connect, 50); } } catch (e) {}
+// Connection details can come from the link itself: ...#c=<base64 settings>
+// (made with the "Copy share link" button). Otherwise from this browser's memory.
+const b64e = o => btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const b64d = s => JSON.parse(decodeURIComponent(escape(atob(s.replace(/-/g, "+").replace(/_/g, "/")))));
+let fromLink = false;
+(function autoload() {
+  let s = null;
+  const m = location.hash.match(/[#&]c=([A-Za-z0-9_-]+)/);
+  if (m) { try { s = b64d(m[1]); fromLink = true; } catch (e) { s = null; } }
+  if (!s) { try { s = JSON.parse(localStorage.getItem("pslogRemote") || "null"); } catch (e) {} }
+  if (!s) return;
+  cHost.value = s.host || ""; cPort.value = s.port || 8084; cUser.value = s.user || ""; cPass.value = s.pass || ""; cBase.value = s.base || "";
+  $("#connCard").classList.add("hide");            // skip the form, go straight to the dashboard
+  $("#view").classList.remove("hide");
+  setTimeout(connect, 30);
+})();
+function shareLink() {
+  const url = location.origin + location.pathname + "#c=" + b64e(cfg);
+  $("#shareUrl").value = url; $("#shareBox").classList.remove("hide"); $("#shareUrl").select();
+  try { navigator.clipboard.writeText(url); } catch (e) {}
+}
 
 function connect() {
   cfg = { host: cHost.value.trim(), port: +cPort.value || 8084, user: cUser.value.trim(), pass: cPass.value, base: cBase.value.trim().replace(/\/+$/, "") };
   if (!cfg.host || !cfg.base) { cErr.textContent = "Enter broker host and topic prefix"; return; }
-  try { if (cSave.checked) localStorage.setItem("pslogRemote", JSON.stringify(cfg)); else localStorage.removeItem("pslogRemote"); } catch (e) {}
+  if (!fromLink) try { if (cSave.checked) localStorage.setItem("pslogRemote", JSON.stringify(cfg)); else localStorage.removeItem("pslogRemote"); } catch (e) {}
   cErr.textContent = "";
   start();
 }
@@ -338,7 +361,7 @@ function start() {
   };
   cli.connect();
 }
-function logout() { try { localStorage.removeItem("pslogRemote"); } catch (e) {} const c = cli; cli = null; if (c) c.close(); clearTimeout(retryT); $("#view").classList.add("hide"); $("#connCard").classList.remove("hide"); pill("#pBroker", "Cloud: not connected"); }
+function logout() { fromLink = false; if (location.hash) history.replaceState(null, "", location.pathname); try { localStorage.removeItem("pslogRemote"); } catch (e) {} const c = cli; cli = null; if (c) c.close(); clearTimeout(retryT); $("#view").classList.add("hide"); $("#connCard").classList.remove("hide"); pill("#pBroker", "Cloud: not connected"); }
 
 function render() {
   pill("#pDev", devOnline === null ? "Logger: ?" : devOnline ? "Logger: online" : "Logger: OFFLINE", devOnline ? "ok" : devOnline === false ? "bad" : "");
